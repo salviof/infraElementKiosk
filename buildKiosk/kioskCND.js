@@ -10,6 +10,8 @@
  *   ?salaConversa=%23sala_ct%3Aservidor  sala que deve ser aberta
  *   &modo=kiosk|normal                   com ou sem automacao/estilo kiosk
  *   &sso=Casanova                        provedor de SSO (casa com aria-label)
+ *   &incorporado=crm                     kiosk dentro de um iframe de outro
+ *                                        sistema: publica o status para o pai
  *
  * API de depuracao no console: kioskCND.ajuda()
  */
@@ -28,7 +30,7 @@ window.kioskCND = (function () {
      */
     const CONFIG_MINIMA = {
         versao: 1,
-        parametrosUrl: { sala: "salaConversa", modo: "modo", sso: "sso" },
+        parametrosUrl: { sala: "salaConversa", modo: "modo", sso: "sso", incorporado: "incorporado" },
         padroes: { modo: "normal", sso: "", sala: "" },
         modosValidos: ["kiosk", "normal"],
         sessao: {
@@ -54,6 +56,11 @@ window.kioskCND = (function () {
             aplicarCss: true,
             botaoAlternarModo: { ativo: false }
         },
+        incorporacao: {
+            ativo: false,
+            origensPai: [],
+            canal: "kioskCND"
+        },
         estados: {},
         regras: []
     };
@@ -78,6 +85,15 @@ window.kioskCND = (function () {
     let inicioMs = 0;
     let ativo = false;
     let configCarregada = false;
+
+    /** Versao do protocolo de mensagens trocadas com a pagina pai (iframe). */
+    const VERSAO_PROTOCOLO = 1;
+    /** Fases depois das quais o pai pode encerrar a espera. */
+    const FASES_TERMINAIS = ["salaPronta", "falha"];
+    /** Ultimo status publicado para a pagina pai: { fase, terminal, detalhe, em }. */
+    let statusAtual = null;
+    /** O listener de consultarStatus e registrado uma unica vez por pagina. */
+    let ouvinteRegistrado = false;
 
     /* ------------------------------------------------------------------ *
      * Utilitarios
@@ -277,7 +293,8 @@ window.kioskCND = (function () {
         return {
             sala: busca.get(nomeParametro("sala")),
             modo: busca.get(nomeParametro("modo")),
-            sso: busca.get(nomeParametro("sso"))
+            sso: busca.get(nomeParametro("sso")),
+            incorporado: busca.get(nomeParametro("incorporado"))
         };
     }
 
@@ -324,6 +341,9 @@ window.kioskCND = (function () {
         const herdaModo =
             (config.sessao || {}).somenteDuranteLogin === false || loginEmAndamento(daSessao);
         const modoDaSessao = herdaModo ? daSessao.modo : "";
+        // "incorporado" segue a mesma regra do modo: fora do login, so vale
+        // o que esta na URL.
+        const incorporadoDaSessao = herdaModo ? daSessao.incorporado : "";
 
         let modo = normalizar(daUrl.modo || modoDaSessao || modoPadrao);
         if (validos.indexOf(modo) === -1) {
@@ -335,10 +355,12 @@ window.kioskCND = (function () {
             modo: modo,
             sala: normalizarSala(daUrl.sala || daSessao.sala || padroes.sala || ""),
             sso: String(daUrl.sso || daSessao.sso || padroes.sso || "").trim(),
+            incorporado: String(daUrl.incorporado || incorporadoDaSessao || "").trim(),
             origem: {
                 modo: daUrl.modo ? "url" : modoDaSessao ? "sessao" : "padrao",
                 sala: daUrl.sala ? "url" : daSessao.sala ? "sessao" : "padrao",
-                sso: daUrl.sso ? "url" : daSessao.sso ? "sessao" : "padrao"
+                sso: daUrl.sso ? "url" : daSessao.sso ? "sessao" : "padrao",
+                incorporado: daUrl.incorporado ? "url" : incorporadoDaSessao ? "sessao" : "padrao"
             }
         };
 
@@ -347,7 +369,8 @@ window.kioskCND = (function () {
         gravarSessao({
             modo: resolvida.modo,
             sala: resolvida.sala,
-            sso: resolvida.sso
+            sso: resolvida.sso,
+            incorporado: resolvida.incorporado
         });
 
         return resolvida;
@@ -357,7 +380,8 @@ window.kioskCND = (function () {
         return String(texto === null || texto === undefined ? "" : texto)
             .replace(/\{\{\s*sala\s*\}\}/g, intencao.sala)
             .replace(/\{\{\s*sso\s*\}\}/g, intencao.sso)
-            .replace(/\{\{\s*modo\s*\}\}/g, intencao.modo);
+            .replace(/\{\{\s*modo\s*\}\}/g, intencao.modo)
+            .replace(/\{\{\s*incorporado\s*\}\}/g, intencao.incorporado || "");
     }
 
     /* ------------------------------------------------------------------ *
@@ -429,6 +453,128 @@ window.kioskCND = (function () {
     }
 
     /* ------------------------------------------------------------------ *
+     * Incorporacao em iframe: status publicado para a pagina pai
+     * ------------------------------------------------------------------ */
+
+    function cfgIncorporacao() {
+        return config.incorporacao || CONFIG_MINIMA.incorporacao;
+    }
+
+    function origensPai() {
+        return comoLista(cfgIncorporacao().origensPai).filter(function (o) {
+            return typeof o === "string" && o && o !== "*";
+        });
+    }
+
+    function canalIncorporacao() {
+        return cfgIncorporacao().canal || CONFIG_MINIMA.incorporacao.canal;
+    }
+
+    function dentroDeIframe() {
+        try {
+            return window.parent !== window;
+        } catch (e) {
+            return true;
+        }
+    }
+
+    /**
+     * Incorporacao efetiva: configuracao ligada, com ao menos uma origem pai,
+     * modo kiosk, parametro "incorporado" presente e pagina dentro de um
+     * iframe. Antes de carregar a configuracao vale a CONFIG_MINIMA, onde
+     * incorporacao.ativo e sempre false.
+     */
+    function estaIncorporado() {
+        return (
+            cfgIncorporacao().ativo === true &&
+            origensPai().length > 0 &&
+            intencao.modo === "kiosk" &&
+            !!intencao.incorporado &&
+            dentroDeIframe()
+        );
+    }
+
+    function aplicarClasseIncorporado() {
+        const raiz = document.documentElement;
+        if (!raiz) return;
+        if (estaIncorporado()) raiz.classList.add("kioskCND--incorporado");
+        else raiz.classList.remove("kioskCND--incorporado");
+    }
+
+    function enviarParaPai(mensagem, origem) {
+        try {
+            window.parent.postMessage(mensagem, origem);
+        } catch (e) {
+            aviso("nao foi possivel enviar mensagem para " + origem, e);
+        }
+    }
+
+    /**
+     * Publica a fase para a pagina pai. Envia uma vez para cada origem de
+     * origensPai: o postMessage descarta em silencio quando o targetOrigin
+     * nao bate, entao so a origem real do pai recebe. Nunca usa "*".
+     */
+    function publicarStatus(fase, detalhe) {
+        if (!fase) return statusAtual;
+        if (!estaIncorporado()) {
+            depurar('status "' + fase + '" nao publicado: kiosk nao esta incorporado');
+            return statusAtual;
+        }
+        if (statusAtual && statusAtual.fase === fase) {
+            depurar('status "' + fase + '" ja publicado; ignorando repeticao');
+            return statusAtual;
+        }
+
+        statusAtual = {
+            fase: fase,
+            terminal: FASES_TERMINAIS.indexOf(fase) !== -1,
+            detalhe: Object.assign({ incorporado: intencao.incorporado }, detalhe || {}),
+            em: agora()
+        };
+        const mensagem = mensagemDeStatus();
+        origensPai().forEach(function (origem) {
+            enviarParaPai(mensagem, origem);
+        });
+        log('status publicado para a pagina pai: "' + fase + '"');
+        return statusAtual;
+    }
+
+    function mensagemDeStatus() {
+        return {
+            canal: canalIncorporacao(),
+            tipo: "status",
+            versaoProtocolo: VERSAO_PROTOCOLO,
+            fase: statusAtual.fase,
+            terminal: statusAtual.terminal,
+            detalhe: statusAtual.detalhe,
+            em: statusAtual.em
+        };
+    }
+
+    /**
+     * Responde consultarStatus somente ao proprio pai, numa origem
+     * autorizada, e somente para essa origem. O resto e ignorado em silencio.
+     */
+    function aoReceberMensagem(evento) {
+        if (!estaIncorporado()) return;
+        if (evento.source !== window.parent) return;
+        if (origensPai().indexOf(evento.origin) === -1) return;
+        const dados = evento.data;
+        if (!ehObjeto(dados) || dados.canal !== canalIncorporacao()) return;
+        if (dados.tipo !== "consultarStatus") return;
+        if (!statusAtual) return;
+        depurar("consulta de status recebida de " + evento.origin);
+        enviarParaPai(mensagemDeStatus(), evento.origin);
+    }
+
+    function registrarOuvinteConsulta() {
+        if (ouvinteRegistrado || !estaIncorporado()) return;
+        window.addEventListener("message", aoReceberMensagem);
+        ouvinteRegistrado = true;
+        depurar("ouvindo consultas de status da pagina pai");
+    }
+
+    /* ------------------------------------------------------------------ *
      * Estados declarados no JSON
      * ------------------------------------------------------------------ */
 
@@ -484,6 +630,10 @@ window.kioskCND = (function () {
         const quando = regra.quando || {};
 
         if (!regraValeParaModo(regra)) return false;
+
+        // "incorporado": true = so vale com incorporacao efetiva (iframe de
+        // uma origem configurada). Regras de status nao rodam fora disso.
+        if (quando.incorporado === true && !estaIncorporado()) return false;
 
         const faltando = comoLista(quando.requerParametros).filter(function (p) {
             return !intencao[p];
@@ -633,6 +783,21 @@ window.kioskCND = (function () {
         return true;
     }
 
+    /** Publica uma fase para a pagina pai. Nunca interrompe a cadeia de acoes. */
+    function acaoPublicarStatus(acao) {
+        const detalhe = {};
+        const bruto = acao.detalhe || {};
+        Object.keys(bruto).forEach(function (chave) {
+            detalhe[chave] = typeof bruto[chave] === "string" ? interpolar(bruto[chave]) : bruto[chave];
+        });
+        try {
+            publicarStatus(acao.fase, detalhe);
+        } catch (e) {
+            aviso('falha ao publicar o status "' + acao.fase + '"', e);
+        }
+        return true;
+    }
+
     function executarAcao(acao) {
         switch (acao.tipo) {
             case "clicar":
@@ -652,6 +817,8 @@ window.kioskCND = (function () {
                 log("automacao encerrada por acao de regra");
                 parar();
                 return true;
+            case "publicarStatus":
+                return acaoPublicarStatus(acao);
             default:
                 aviso('acao de tipo desconhecido: "' + acao.tipo + '"');
                 return false;
@@ -690,6 +857,13 @@ window.kioskCND = (function () {
             if (!est.avisouLimite) {
                 aviso('regra "' + regra.id + '" atingiu o limite de ' + maximo + " tentativas");
                 est.avisouLimite = true;
+                comoLista(regra.aoAtingirLimite).forEach(function (acao) {
+                    try {
+                        executarAcao(acao);
+                    } catch (e) {
+                        erro('falha em aoAtingirLimite da regra "' + regra.id + '"', e);
+                    }
+                });
             }
             return false;
         }
@@ -831,6 +1005,8 @@ window.kioskCND = (function () {
         execucoes.clear();
         intencao = resolverIntencao();
         aplicarClassesDeModo();
+        aplicarClasseIncorporado();
+        registrarOuvinteConsulta();
         marcarOrigemConfig();
         montarBotaoAlternarModo();
         iniciarAutomacao();
@@ -1061,6 +1237,9 @@ window.kioskCND = (function () {
                 "",
                 "  kioskCND.reiniciar()  kioskCND.parar()  kioskCND.limparSessao()",
                 "",
+                "  kioskCND.status()                       ultimo status publicado para a pagina pai (iframe)",
+                "  kioskCND.publicarStatus(fase, detalhe)  publica uma fase manualmente (so se incorporado)",
+                "",
                 "Exemplos:",
                 "  kioskCND.ajustarConfig({ log: { nivel: 'debug' } })",
                 "  kioskCND.salvarConfig({ ...umJsonInteiro })",
@@ -1088,9 +1267,12 @@ window.kioskCND = (function () {
             // A configuracao real pode renomear parametros e mudar padroes.
             intencao = resolverIntencao();
             aplicarClassesDeModo();
+            aplicarClasseIncorporado();
+            registrarOuvinteConsulta();
             marcarOrigemConfig();
             quandoDomPronto(function () {
                 montarBotaoAlternarModo();
+                if (estaIncorporado()) publicarStatus("iniciando");
                 iniciarAutomacao();
             });
         });
@@ -1123,6 +1305,15 @@ window.kioskCND = (function () {
             intencao: intencao,
             hash: window.location.hash,
             estados: estados,
+            incorporacao: {
+                ativa: cfgIncorporacao().ativo === true,
+                origensPai: origensPai(),
+                emIframe: dentroDeIframe(),
+                parametro: intencao.incorporado || "",
+                efetiva: estaIncorporado(),
+                ouvinteRegistrado: ouvinteRegistrado,
+                statusAtual: statusAtual
+            },
             regras: regras
         };
         console.log(prefixo() + " diagnostico", relatorio);
@@ -1153,6 +1344,10 @@ window.kioskCND = (function () {
         },
         reiniciar: reiniciar,
         parar: parar,
-        limparSessao: limparSessao
+        limparSessao: limparSessao,
+        status: function () {
+            return statusAtual;
+        },
+        publicarStatus: publicarStatus
     };
 })();

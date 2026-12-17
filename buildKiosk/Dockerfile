@@ -39,6 +39,33 @@ RUN set -eux; \
     rm -f /tmp/kiosk-nocache.conf; \
     grep -q kioskCND /etc/nginx/templates/default.conf.template; \
     \
+    # 3b. Configuracao por cliente, gerada pelo entrypoint ao subir o container:
+    #     - /navegacaoKiosk.json vem de /tmp/element-web-config (imagem +
+    #       arquivo do cliente + variaveis), com fallback para o de /app;
+    #     - /tmp/kiosk-cnd/*.conf traz o frame-ancestors de KIOSK_CND_ORIGENS_PAI.
+    #     O "=" tem prioridade sobre a location por regex do passo 3. O
+    #     include vai tambem em /index.html porque add_header de uma location
+    #     anula os do server.
+    printf '%s\n' \
+        '' \
+        '    # kioskCND: configuracao por cliente gerada pelo entrypoint.' \
+        '    include /tmp/kiosk-cnd/*.conf;' \
+        '    location = /navegacaoKiosk.json {' \
+        '        root /tmp/element-web-config;' \
+        '        try_files /navegacaoKiosk.json @kioskCNDNavegacaoImagem;' \
+        '        add_header Cache-Control "no-cache";' \
+        '    }' \
+        '    location @kioskCNDNavegacaoImagem {' \
+        '        root /usr/share/nginx/html;' \
+        '        add_header Cache-Control "no-cache";' \
+        '    }' \
+        > /tmp/kiosk-cliente.conf; \
+    sed -i '/^    index  index.html;$/r /tmp/kiosk-cliente.conf' /etc/nginx/templates/default.conf.template; \
+    rm -f /tmp/kiosk-cliente.conf; \
+    sed -i 's#^\(    location = /index.html {\)$#\1\n        include /tmp/kiosk-cnd/*.conf;#' /etc/nginx/templates/default.conf.template; \
+    grep -q '@kioskCNDNavegacaoImagem' /etc/nginx/templates/default.conf.template; \
+    test "$(grep -c 'include /tmp/kiosk-cnd/' /etc/nginx/templates/default.conf.template)" -eq 2; \
+    \
     # 4. Permissoes.
     chmod 0644 /app/kioskCND.js /app/kioskCND.css /app/navegacaoKiosk.json /app/config.json; \
     chmod 0755 /docker-entrypoint.d/19-kiosk-cnd.sh

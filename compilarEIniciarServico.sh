@@ -7,6 +7,8 @@ CONTAINER_NAME="casanovakiosklab"
 PORT_MAPPING="8099:80"
 BUILD_CONTEXT="./buildKiosk"
 ENV_FILE=".env"
+# navegacaoKiosk.json do cliente (opcional), mesclado sobre o da imagem.
+NAVEGACAO_CLIENTE="./configCliente/navegacaoKiosk.json"
 
 echo "--- Iniciando a atualização do Kiosk ---"
 
@@ -29,6 +31,11 @@ ARGS_ENV=()
 if [ -f "$ENV_FILE" ]; then
     echo "Usando variáveis de '$ENV_FILE'..."
     ARGS_ENV=(--env-file "$ENV_FILE")
+fi
+
+if [ -f "$NAVEGACAO_CLIENTE" ]; then
+    echo "Usando '$NAVEGACAO_CLIENTE' sobre o navegacaoKiosk.json da imagem..."
+    ARGS_ENV+=(-v "$(realpath "$NAVEGACAO_CLIENTE"):/etc/kiosk-cnd/navegacaoKiosk.json:ro")
 fi
 
 echo "Iniciando o novo contêiner '$CONTAINER_NAME'..."

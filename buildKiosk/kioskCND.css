@@ -41,6 +41,61 @@ html.kioskCND--kiosk .mx_RoomView_messagePanel {
 }
 
 /* ------------------------------------------------------------------ *
+ * Caixa de digitacao no estilo de apps de mensagem
+ * ------------------------------------------------------------------ *
+ *
+ * O compositor padrao do Element nao tem borda e se confunde com a
+ * conversa. Aqui ele ganha uma faixa de fundo propria, um campo branco
+ * arredondado com contorno (que realca ao focar) e um botao de enviar
+ * redondo e verde. As cores do tema vem das variaveis do Compound
+ * (--cpd-*), entao o tema escuro continua coerente.
+ * Classes conferidas no Element v1.12.26.
+ */
+
+/* Faixa onde fica o campo, separada da conversa por uma linha. */
+html.kioskCND--kiosk .mx_MessageComposer {
+    background-color: var(--cpd-color-bg-subtle-secondary, #f0f2f5);
+    border-top: 1px solid var(--cpd-color-border-interactive-secondary, #d1d7db);
+    border-radius: 0;
+    margin-top: 0;
+    padding: 8px 8px 10px;
+}
+
+/* O campo de texto: branco, arredondado e com contorno visivel. */
+html.kioskCND--kiosk .mx_SendMessageComposer .mx_BasicMessageComposer {
+    min-height: 0;
+    background-color: var(--cpd-color-bg-canvas-default, #ffffff);
+    border: 1px solid var(--cpd-color-border-interactive-secondary, #d1d7db);
+    border-radius: 22px;
+    padding: 9px 14px;
+    transition: border-color 0.15s ease-in-out, box-shadow 0.15s ease-in-out;
+}
+
+html.kioskCND--kiosk .mx_SendMessageComposer .mx_BasicMessageComposer:focus-within {
+    border-color: #00a884;
+    box-shadow: 0 0 0 1px #00a884;
+}
+
+/* O contorno ja esta no container; o input interno fica transparente. */
+html.kioskCND--kiosk .mx_SendMessageComposer .mx_BasicMessageComposer_input {
+    background-color: transparent;
+    border: 0;
+    padding: 0;
+}
+
+/* Botao de enviar: circulo verde. */
+html.kioskCND--kiosk .mx_MessageComposer_sendMessage {
+    width: 20px;
+    height: 20px;
+    padding: 10px;
+    background-color: #00a884;
+}
+
+html.kioskCND--kiosk .mx_MessageComposer_sendMessage svg {
+    color: #ffffff;
+}
+
+/* ------------------------------------------------------------------ *
  * Botao de troca de modo (criado pelo kioskCND.js)
  * ------------------------------------------------------------------ */
 
@@ -63,6 +118,12 @@ html.kioskCND--kiosk .mx_RoomView_messagePanel {
 .kioskCND_botaoModo:hover,
 .kioskCND_botaoModo:focus-visible {
     opacity: 1;
+}
+
+/* Dentro do iframe de outro sistema (?incorporado=) a troca de modo nao faz
+ * sentido para quem atende: o botao some. */
+html.kioskCND--incorporado .kioskCND_botaoModo {
+    display: none !important;
 }
 
 /* ------------------------------------------------------------------ *

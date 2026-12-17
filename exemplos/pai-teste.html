@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<!--
+  pai-teste.html - ferramenta de teste do protocolo de status do kioskCND.
+
+  Simula o sistema pai (ex.: CRM): incorpora o kiosk num iframe, escuta as
+  mensagens de status e consulta o status atual. Nao faz parte da imagem
+  Docker. Sem loading e sem estilo de proposito: o objetivo e ver o protocolo.
+
+  Uso (sirva por HTTP, nao abra como file://):
+    python3 -m http.server 8000 --directory exemplos
+    http://localhost:8000/pai-teste.html?kiosk=<URL do kiosk codificada>
+
+  A origem desta pagina (ex.: http://localhost:8000) precisa estar em
+  KIOSK_CND_ORIGENS_PAI no container do kiosk.
+
+  Parametros opcionais:
+    &atrasoOuvinteMs=5000   registra o listener so depois desse tempo, para
+                            testar a recuperacao pela consulta (consultarStatus)
+-->
+<html lang="pt-BR">
+<head>
+    <meta charset="utf-8">
+    <title>kioskCND - teste do protocolo de status</title>
+</head>
+<body>
+    <h1>kioskCND - teste do protocolo de status</h1>
+    <p>Kiosk: <code id="urlKiosk"></code></p>
+    <p>Ultimo status: <strong id="ultimo">(nenhum)</strong></p>
+    <ol id="statusRecebidos"></ol>
+    <iframe id="kiosk" title="Atendimento" width="900" height="600"
+            allow="microphone; camera; autoplay; clipboard-read; clipboard-write; fullscreen; display-capture"></iframe>
+
+    <script>
+        (function () {
+            "use strict";
+
+            var CANAL = "kioskCND";
+            var VERSAO_PROTOCOLO = 1;
+
+            var parametros = new URLSearchParams(window.location.search);
+            var urlKiosk = parametros.get("kiosk") ||
+                "http://localhost:8099/?modo=kiosk&incorporado=teste";
+            var atrasoOuvinteMs = Number(parametros.get("atrasoOuvinteMs") || 0);
+            var origemKiosk = new URL(urlKiosk).origin;
+
+            var iframe = document.getElementById("kiosk");
+            var lista = document.getElementById("statusRecebidos");
+            var temResposta = false;
+            /** Respostas a consultas repetem o ultimo status; "em" identifica cada um. */
+            var ultimoRecebido = "";
+            var consultaRepetida = null;
+
+            document.getElementById("urlKiosk").textContent = urlKiosk;
+
+            /** O que o integrador implementaria: aqui so lista na tela e no console. */
+            function aoMudarStatus(status) {
+                var item = document.createElement("li");
+                item.textContent =
+                    new Date(status.em).toLocaleTimeString() + "  " + status.fase +
+                    (status.terminal ? "  [terminal]" : "") +
+                    "  " + JSON.stringify(status.detalhe || {});
+                item.setAttribute("data-fase", status.fase);
+                lista.appendChild(item);
+                document.getElementById("ultimo").textContent = status.fase;
+                console.log("[pai-teste] status", status);
+            }
+
+            function aoReceberMensagem(evento) {
+                // So aceita mensagens do kiosk, vindas do proprio iframe.
+                if (evento.origin !== origemKiosk) return;
+                if (evento.source !== iframe.contentWindow) return;
+                var dados = evento.data;
+                if (!dados || typeof dados !== "object" || dados.canal !== CANAL) return;
+                if (dados.tipo !== "status") return;
+                if (dados.versaoProtocolo !== VERSAO_PROTOCOLO) {
+                    console.warn("[pai-teste] versaoProtocolo incompativel:", dados.versaoProtocolo);
+                    return;
+                }
+                temResposta = true;
+                var chave = dados.fase + "@" + dados.em;
+                if (chave === ultimoRecebido) return;
+                ultimoRecebido = chave;
+                aoMudarStatus(dados);
+            }
+
+            function consultarStatus() {
+                if (!iframe.contentWindow) return;
+                iframe.contentWindow.postMessage({ canal: CANAL, tipo: "consultarStatus" }, origemKiosk);
+            }
+
+            /**
+             * O kiosk so responde depois de carregar a propria configuracao e
+             * recarrega durante o SSO: a cada load do iframe, consulta e repete
+             * ate ter resposta.
+             */
+            function consultarAteResponder() {
+                temResposta = false;
+                if (consultaRepetida) clearInterval(consultaRepetida);
+                var tentativas = 0;
+                consultaRepetida = setInterval(function () {
+                    tentativas += 1;
+                    if (temResposta || tentativas > 40) {
+                        clearInterval(consultaRepetida);
+                        consultaRepetida = null;
+                        return;
+                    }
+                    consultarStatus();
+                }, 500);
+                consultarStatus();
+            }
+
+            function ligarOuvinte() {
+                window.addEventListener("message", aoReceberMensagem);
+                console.log("[pai-teste] ouvinte registrado");
+                consultarAteResponder();
+            }
+
+            iframe.addEventListener("load", function () {
+                console.log("[pai-teste] iframe carregou");
+                if (atrasoOuvinteMs === 0) consultarAteResponder();
+            });
+
+            if (atrasoOuvinteMs > 0) setTimeout(ligarOuvinte, atrasoOuvinteMs);
+            else window.addEventListener("message", aoReceberMensagem);
+
+            iframe.src = urlKiosk;
+        })();
+    </script>
+</body>
+</html>

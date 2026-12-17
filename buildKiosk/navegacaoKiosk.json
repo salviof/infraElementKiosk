@@ -5,7 +5,8 @@
   "parametrosUrl": {
     "sala": "salaConversa",
     "modo": "modo",
-    "sso": "sso"
+    "sso": "sso",
+    "incorporado": "incorporado"
   },
 
   "padroes": {
@@ -65,6 +66,13 @@
     }
   },
 
+  "incorporacao": {
+    "descricao": "Kiosk dentro de um iframe de outro sistema (ex.: CRM do cliente). origensPai NAO deve ser fixado aqui: o entrypoint preenche com KIOSK_CND_ORIGENS_PAI ao subir o container. Lista vazia = nenhuma mensagem e nenhum listener.",
+    "ativo": true,
+    "origensPai": [],
+    "canal": "kioskCND"
+  },
+
   "estados": {
     "logado": {
       "descricao": "Sessao ativa: alguma tela interna do Element visivel (ou credencial guardada) e nenhuma tela de autenticacao na frente.",
@@ -94,6 +102,28 @@
     "verificacaoPendente": {
       "descricao": "Element pedindo verificacao de dispositivo/criptografia.",
       "qualquerSeletor": [".mx_CompleteSecurity_skip", ".mx_CompleteSecurity_actionRow"]
+    },
+    "salaPronta": {
+      "descricao": "Sala aberta e pronta para conversar: linha do tempo (.mx_RoomView_messagePanel) e compositor montados. Cobre sala sem permissao de envio (.mx_MessageComposer_noperm_error) e sala substituida (.mx_MessageComposer_roomReplaced_header). Classes conferidas no bundle do Element v1.12.26; ao trocar de versao, confirmar com kioskCND.inspecionar(...).",
+      "todosSeletores": [".mx_RoomView", ".mx_RoomView_messagePanel"],
+      "qualquerSeletor": [
+        ".mx_SendMessageComposer",
+        ".mx_BasicMessageComposer_input",
+        ".mx_MessageComposer_noperm_error",
+        ".mx_MessageComposer_roomReplaced_header"
+      ],
+      "nenhumSeletor": [".mx_RoomPreviewBar"],
+      "hashContem": "/room/"
+    },
+    "salaIndisponivel": {
+      "descricao": "Barra de previa da sala sem acao possivel (sala inexistente ou sem permissao de entrar). Exclui convite/entrar (botao primario, tratado por aceitarConviteDaSala) e carregamento (spinner). Classes do bundle v1.12.26.",
+      "todosSeletores": [".mx_RoomView", ".mx_RoomPreviewBar"],
+      "nenhumSeletor": [
+        ".mx_RoomPreviewBar_actions .mx_AccessibleButton_kind_primary",
+        ".mx_RoomPreviewBar_spinnerTitle",
+        ".mx_RoomPreviewBar .mx_Spinner"
+      ],
+      "hashContem": "/room/"
     }
   },
 
@@ -146,12 +176,16 @@
             "quandoNaoEncontrar": "unico"
           }
         },
-        { "tipo": "marcarSessao", "dados": { "loginIniciado": true } }
+        { "tipo": "marcarSessao", "dados": { "loginIniciado": true } },
+        { "tipo": "publicarStatus", "fase": "redirecionandoSso" }
       ],
       "umaVez": true,
       "atrasoInicialMs": 250,
       "tentativasMaximas": 20,
-      "esperaEntreTentativasMs": 500
+      "esperaEntreTentativasMs": 500,
+      "aoAtingirLimite": [
+        { "tipo": "publicarStatus", "fase": "falha", "detalhe": { "regra": "loginSsoAutomatico", "sso": "{{sso}}" } }
+      ]
     },
     {
       "id": "pularVerificacaoDispositivo",
@@ -199,12 +233,16 @@
           "tipo": "navegarHash",
           "valor": "#/room/{{sala}}",
           "reemitirSeIgual": true
-        }
+        },
+        { "tipo": "publicarStatus", "fase": "entrandoNaSala", "detalhe": { "sala": "{{sala}}" } }
       ],
       "umaVez": false,
       "atrasoInicialMs": 400,
       "tentativasMaximas": 20,
-      "esperaEntreTentativasMs": 1500
+      "esperaEntreTentativasMs": 1500,
+      "aoAtingirLimite": [
+        { "tipo": "publicarStatus", "fase": "falha", "detalhe": { "regra": "entrarNaSala", "sala": "{{sala}}" } }
+      ]
     },
     {
       "id": "aceitarConviteDaSala",
@@ -255,6 +293,65 @@
       "umaVez": false,
       "tentativasMaximas": 5,
       "esperaEntreTentativasMs": 1500
+    },
+    {
+      "id": "statusLogin",
+      "descricao": "Somente publicacao para o iframe pai: tela de login (ou boas-vindas, que tambem usa mx_AuthPage) visivel. umaVez e obrigatorio em regras de status: toda regra executada volta o polling ao intervalo inicial, e uma regra repetida o deixaria rapido para sempre.",
+      "ativo": true,
+      "quando": {
+        "modos": ["kiosk"],
+        "incorporado": true,
+        "requerParametros": ["incorporado"],
+        "estados": { "logado": false, "telaLogin": true }
+      },
+      "acoes": [{ "tipo": "publicarStatus", "fase": "login" }],
+      "umaVez": true
+    },
+    {
+      "id": "statusLogado",
+      "descricao": "Somente publicacao para o iframe pai: sessao ativa.",
+      "ativo": true,
+      "quando": {
+        "modos": ["kiosk"],
+        "incorporado": true,
+        "requerParametros": ["incorporado"],
+        "estados": { "logado": true }
+      },
+      "acoes": [{ "tipo": "publicarStatus", "fase": "logado" }],
+      "umaVez": true
+    },
+    {
+      "id": "statusSalaPronta",
+      "descricao": "Somente publicacao para o iframe pai: sala aberta e pronta para conversar (fase terminal).",
+      "ativo": true,
+      "quando": {
+        "modos": ["kiosk"],
+        "incorporado": true,
+        "requerParametros": ["incorporado"],
+        "estados": { "salaPronta": true }
+      },
+      "acoes": [{ "tipo": "publicarStatus", "fase": "salaPronta", "detalhe": { "sala": "{{sala}}" } }],
+      "umaVez": true
+    },
+    {
+      "id": "statusSalaIndisponivel",
+      "descricao": "Somente publicacao para o iframe pai: sala inexistente ou sem acesso. Nesse caso o Element abre a RoomView com a barra de previa, naSala fica verdadeiro e entrarNaSala nunca atinge o limite - por isso a falha e detectada aqui, depois de 5s estavel.",
+      "ativo": true,
+      "quando": {
+        "modos": ["kiosk"],
+        "incorporado": true,
+        "requerParametros": ["incorporado", "sala"],
+        "estados": { "logado": true, "salaIndisponivel": true }
+      },
+      "acoes": [
+        {
+          "tipo": "publicarStatus",
+          "fase": "falha",
+          "detalhe": { "regra": "entrarNaSala", "motivo": "salaIndisponivel", "sala": "{{sala}}" }
+        }
+      ],
+      "umaVez": true,
+      "atrasoInicialMs": 5000
     }
   ]
 }

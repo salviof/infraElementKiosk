@@ -11,3 +11,9 @@ KIOSK_CND_BRAND_IMG_URL=
 KIOSK_CND_BRAND_NAME=
 # light | dark
 KIOSK_CND_TEMA=light
+
+# Origens dos sistemas que incorporam o kiosk em iframe (CRM do cliente),
+# separadas por virgula, sem espacos nem barra final. Vazio = nenhum.
+KIOSK_CND_ORIGENS_PAI=https://crm.empresacliente.com.br
+# Provedor de SSO quando a URL nao traz ?sso= (vazio = o do navegacaoKiosk.json)
+KIOSK_CND_SSO_PADRAO=
