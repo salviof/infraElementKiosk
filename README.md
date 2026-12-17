@@ -1,430 +1,108 @@
 # ElementKiosk
 
-Element Web auto-hospedado em **modo kiosk de atendimento**: o cliente abre um
-link, o login por SSO acontece sozinho e a sala do chamado abre direto.
+Chat de atendimento (Element Web) em **modo kiosk**: o cliente abre um link, o
+login por SSO acontece sozinho e a sala do chamado abre direto, mostrando só a
+conversa. Pode ser aberto como página própria ou dentro de outro sistema (CRM,
+portal) por um iframe.
 
-A automação é declarativa: `buildKiosk/kioskCND.js` é só o motor, e todas as
-regras de navegação ficam em **`buildKiosk/navegacaoKiosk.json`**. Mudar
-comportamento normalmente significa editar apenas esse JSON.
+Este README explica **como usar**. A parte de programação (como o código
+funciona, papel de cada arquivo, convenções) está no [`CLAUDE.md`](CLAUDE.md).
 
-> **Vai colocar o kiosk dentro de outro sistema (CRM, portal)?** Leia
-> [Incorporando o kiosk em um iframe](#incorporando-o-kiosk-em-um-iframe) e
-> [Consumindo o status do kiosk em um iframe](#consumindo-o-status-do-kiosk-em-um-iframe).
+## Sumário
 
----
-
-## URL de atendimento
-
-```
-https://chat.casanovadigital.com.br/?salaConversa=%23chamadocliente110_ct%3Acasanovadigital.com.br&modo=kiosk&sso=Casanova
-```
-
-| Parâmetro      | Obrigatório | Efeito                                                                 |
-| -------------- | ----------- | ---------------------------------------------------------------------- |
-| `salaConversa` | não         | sala aberta após o login (apelido `#sala:servidor` ou id `!id:servidor`) |
-| `modo`         | não         | `kiosk` (automação + interface reduzida) ou `normal` (Element completo) |
-| `sso`          | não         | provedor de SSO; casa com o `aria-label` do botão                      |
-| `incorporado`  | não         | nome do sistema que incorpora o kiosk num iframe (ex.: `crm`); liga a publicação de status para a página pai — veja [Consumindo o status do kiosk em um iframe](#consumindo-o-status-do-kiosk-em-um-iframe) |
-
-**Sem `modo` na URL o resultado é o Element normal** (`padroes.modo` =
-`normal`): nada é clicado e o CSS do kiosk não vale. O modo kiosk é sempre
-explícito, com `&modo=kiosk`. Sem `sso`, vale `padroes.sso` (hoje `Casanova`,
-ou o valor de `KIOSK_CND_SSO_PADRAO`).
-
-O valor de `salaConversa` pode ir codificado na URL (`%23` = `#`, `%3A` = `:`) —
-o motor decodifica e monta o hash no formato que o Element entende.
-
-### Modo normal
-
-É o padrão: basta abrir a URL sem `modo` (ou com `?modo=normal`). Além disso, o
-kiosk mostra um botão discreto no canto inferior direito (**"Entrar sem o modo
-kiosk"**) que recarrega a mesma tela sem automação e sem o CSS de kiosk. No modo
-normal o botão inverte e oferece voltar ao kiosk. Textos e ativação ficam em
-`interface.botaoAlternarModo`. Dentro de um iframe com incorporação efetiva o
-`<html>` recebe `kioskCND--incorporado` e o botão é escondido.
-
-### Desativar o CSS
-
-O `kioskCND.css` é o que esconde o painel esquerdo e deixa só o chat, e ele
-**só vale no modo kiosk** — todas as regras são escopadas em
-`html.kioskCND--kiosk`, classe que o motor aplica apenas quando
-`modo=kiosk`. No modo normal o Element aparece inteiro, com menu e lista de
-salas.
-
-Para desligar o CSS **também no modo kiosk** (mantendo os cliques automáticos e
-a entrada na sala, mas com a interface completa do Element), em
-`navegacaoKiosk.json`:
-
-```json
-"interface": { "aplicarCss": false }
-```
-
-Com isso nenhuma classe de modo entra no `<html>` e o `kioskCND.css` deixa de
-ter efeito — só o botão de troca de modo continua estilizado.
-
-### Depuração no terminal de atendimento
-
-No console do navegador:
-
-```js
-kioskCND.ajuda()                  // lista os comandos disponíveis
-kioskCND.diagnostico()            // modo, sala, origem da config, estados e situação de cada regra
-kioskCND.avaliarEstado("logado")  // avalia um estado agora
-kioskCND.inspecionar("button")    // o que o seletor encontra, com o nome acessível que o filtro compara
-kioskCND.testarRegra("entrarNaSala") // roda a regra já, ignorando umaVez e limite de tentativas
-kioskCND.alternarModo("normal")   // recarrega a página no modo indicado ("kiosk" ou "normal")
-kioskCND.reiniciar()              // zera contadores e roda as regras de novo
-kioskCND.recarregarConfig()       // busca o navegacaoKiosk.json de novo
-kioskCND.limparSessao()           // apaga a intenção (modo/sala/sso) guardada
-kioskCND.parar()
-kioskCND.status()                 // último status publicado para a página pai (iframe)
-kioskCND.publicarStatus("login", { teste: true }) // publica uma fase à mão (só se incorporado)
-```
-
-O `diagnostico()` traz também `incorporacao`: se está ativa, as origens pai,
-se a página está num iframe, o valor de `incorporado`, se a incorporação é
-**efetiva**, se o listener de consultas foi registrado e o `statusAtual`.
-
-#### Ajustar regras sem rebuild
-
-Dá para testar mudanças no `navegacaoKiosk.json` direto no terminal, sem
-recriar o container:
-
-```js
-kioskCND.ajustarConfig({ log: { nivel: "debug" } })  // remendo sobre a config atual
-kioskCND.aplicarConfig(objetoOuTextoJson)            // substitui a config inteira
-kioskCND.salvarConfig()          // guarda a config atual no localStorage (sobrevive a F5 e ao SSO)
-kioskCND.exportarConfig()        // texto pronto para colar em navegacaoKiosk.json
-kioskCND.limparConfig()          // descarta a temporária e volta ao arquivo
-```
-
-`aplicarConfig`/`ajustarConfig` aceitam `{ persistir: true }` como segundo
-argumento. A config persistida fica em `sessao.chaveConfigTemporaria`
-(padrão `kioskCND:configTemporaria`) e expira após
-`sessao.validadeConfigTemporariaMs` (padrão 24 h). Enquanto ela estiver valendo,
-o console mostra um aviso e o `<html>` recebe `data-kiosk-cnd-config="temporaria"`.
-Isso fica **por navegador**: lembre de passar a versão final para o arquivo
-(`exportarConfig()`) e rodar `limparConfig()` no terminal.
+1. [O link de atendimento](#1-o-link-de-atendimento)
+2. [Usando dentro de um iframe](#2-usando-dentro-de-um-iframe)
+3. [Acompanhando o status do kiosk no iframe](#3-acompanhando-o-status-do-kiosk-no-iframe)
+4. [Instalação e configuração (administrador)](#4-instalação-e-configuração-administrador)
+5. [Console do navegador (suporte)](#5-console-do-navegador-suporte)
+6. [Solução de problemas](#6-solução-de-problemas)
 
 ---
 
-## Arquivos
+## 1. O link de atendimento
 
-| Arquivo                        | Papel                                                                |
-| ------------------------------ | -------------------------------------------------------------------- |
-| `buildKiosk/navegacaoKiosk.json` | **regras de navegação** (o que editar no dia a dia)                |
-| `buildKiosk/kioskCND.js`       | motor que interpreta o JSON                                          |
-| `buildKiosk/kioskCND.css`      | estilo do kiosk (escopado em `html.kioskCND--kiosk`)                 |
-| `buildKiosk/config.json`       | configuração do Element (homeserver, marca, tema)                    |
-| `buildKiosk/entrypoint.sh`     | hook `/docker-entrypoint.d/19-kiosk-cnd.sh` (variáveis de ambiente e configuração por cliente) |
-| `buildKiosk/Dockerfile`        | build sobre `vectorim/element-web`                                   |
-| `compilarEIniciarServico.sh`   | rebuild + restart do container de laboratório                        |
-| `configCliente/navegacaoKiosk.json` | (opcional, fora da imagem) ajustes do cliente montados no container |
-| `exemplos/pai-teste.html`      | página pai de teste do protocolo de status (fora da imagem)          |
+### Formato
+
+```
+https://<host do kiosk>/?modo=kiosk&sso=<nome do provedor>&salaConversa=<sala codificada>
+```
+
+Exemplo pronto:
+
+```
+https://chatatendimento.casanovadigital.com.br/?modo=kiosk&sso=Casanova&salaConversa=%23chamadocliente214_ct%3Acasanovadigital.com.br
+```
+
+### Parâmetros
+
+| Parâmetro | Como preencher | Se faltar |
+| --------- | -------------- | --------- |
+| `modo` | `modo=kiosk` | abre o **Element normal**, com menu e lista de salas, sem nenhuma automação |
+| `sso` | **nome** do provedor de SSO, ou parte dele: `Casanova` casa com o botão "Continuar com Casanova Digital" (maiúsculas e acentos não importam) | usa o provedor padrão configurado no kiosk |
+| `salaConversa` | sala do chamado, **codificada**: `#chamado214:servidor` vira `%23chamado214%3Aservidor`. Aceita apelido (`#sala:servidor`) ou id (`!id:servidor`) | faz o login e para na tela inicial |
+| `incorporado` | só dentro de iframe: nome curto do sistema que incorpora, ex.: `crm` | o sistema pai não recebe o status (seção 3) |
+
+A ordem dos parâmetros não importa.
+
+### Codificando a sala
+
+O `#` precisa ir como `%23` e o `:` como `%3A`. Sem isso o navegador corta a
+URL no `#` e a sala se perde.
+
+- JavaScript: `encodeURIComponent("#chamado214:servidor")`
+- Java: `URLEncoder.encode("#chamado214:servidor", StandardCharsets.UTF_8)`
+
+Resultado: `%23chamado214%3Aservidor`.
+
+### Erros comuns
+
+| Errado | Certo | O que acontece |
+| ------ | ----- | -------------- |
+| `modokiosk=true` | `modo=kiosk` | o parâmetro se chama `modo`; com outro nome abre o Element normal e **o menu à esquerda aparece** |
+| `sso=1` | `sso=Casanova` | `sso` é o **nome** do provedor, não a posição. Um número só "funciona" quando há um único provedor (o kiosk clica nele por falta de opção); com dois ou mais, o login automático não acontece |
+| `salaConversa=#chamado214:servidor` | `salaConversa=%23chamado214%3Aservidor` | sem codificar, a sala se perde e o kiosk para na tela inicial |
+
+### O que o usuário vê
+
+1. Tela de login → o kiosk clica sozinho no provedor de SSO.
+2. Página do provedor (se ainda não houver sessão lá) → o usuário se
+   identifica e volta.
+3. O kiosk pula a verificação de dispositivo e abre a sala.
+4. Fica só a conversa: sem lista de salas, sem menu lateral, sem avisos. O
+   campo de digitação é arredondado e o botão de enviar fica **sempre
+   visível** — verde-claro com o campo vazio, verde forte quando há texto.
+
+Já logado, o passo 1 e o 2 não acontecem: a sala abre direto.
+
+### Element completo (modo normal)
+
+Para abrir o Element com todas as telas, use o link **sem** `modo=kiosk`
+(ou com `modo=normal`). Nada é clicado automaticamente e o visual não muda.
 
 ---
 
-## navegacaoKiosk.json
+## 2. Usando dentro de um iframe
 
-### Blocos de configuração
+### Passo a passo
 
-```jsonc
-{
-  "parametrosUrl": { "sala": "salaConversa", "modo": "modo", "sso": "sso", "incorporado": "incorporado" },
-  "padroes":       { "modo": "normal", "sso": "Casanova", "sala": "" },
-  "modosValidos":  ["kiosk", "normal"],
+| # | Quem faz | O quê |
+| - | -------- | ----- |
+| 1 | administrador do kiosk | colocar a origem exata do sistema pai (ex.: `https://crm.empresacliente.com.br` — esquema, host e porta, sem caminho) em `KIOSK_CND_ORIGENS_PAI` e recriar o container ([seção 4](#variáveis-de-ambiente)). Sem isso o navegador **não exibe** o iframe |
+| 2 | integrador | montar o link da [seção 1](#1-o-link-de-atendimento) acrescentando `&incorporado=crm` |
+| 3 | integrador | usar a [tag recomendada](#a-tag-recomendada) |
+| 4 | integrador | (opcional) acompanhar as etapas pelo [status](#3-acompanhando-o-status-do-kiosk-no-iframe) |
+| 5 | ambos | [conferir](#conferindo) no console do iframe |
 
-  // A intenção (modo/sala/sso) é guardada aqui para sobreviver ao
-  // redirecionamento do SSO, caso o provedor descarte a query string.
-  // Com somenteDuranteLogin (padrão), o MODO só é herdado da sessão enquanto
-  // existe um login em andamento; fora disso, URL sem ?modo= = Element normal.
-  "sessao": {
-    "armazenamento": "localStorage",
-    "chave": "kioskCND:intencao",
-    "validadeMs": 300000,
-    "somenteDuranteLogin": true,
-    // config injetada pelo console (ver "Ajustar regras sem rebuild")
-    "chaveConfigTemporaria": "kioskCND:configTemporaria",
-    "validadeConfigTemporariaMs": 86400000
-  },
-
-  "log": { "ativo": true, "prefixo": "kioskCND", "nivel": "info" },
-
-  "polling": {
-    "intervaloInicialMs": 250,   // ritmo após cada ação
-    "intervaloMaximoMs": 3000,   // ritmo quando nada acontece
-    "fatorBackoff": 1.4,
-    "duracaoMaximaMs": 0,        // 0 = sem limite de tempo
-    "observarMutacoes": true,    // reage a mudanças de DOM, não só ao timer
-    "debounceMutacaoMs": 120
-  },
-
-  "interface": {
-    "classeBase": "kioskCND",
-    "classePorModo": { "kiosk": "kioskCND--kiosk", "normal": "kioskCND--normal" },
-    "aplicarCss": true,          // false = kioskCND.css sem efeito, automação intacta
-    "botaoAlternarModo": { "ativo": true, "classe": "kioskCND_botaoModo", "porModo": { } }
-  },
-
-  // Kiosk dentro de um iframe de outro sistema (ver "Consumindo o status...").
-  "incorporacao": {
-    "ativo": true,
-    "origensPai": [],            // preenchido por KIOSK_CND_ORIGENS_PAI no container
-    "canal": "kioskCND"
-  }
-}
-```
-
-`nivel` do log: `silencioso`, `erro`, `aviso`, `info`, `debug`.
-
-`incorporacao`:
-
-| Campo        | Significado |
-| ------------ | ----------- |
-| `ativo`      | `false` desliga toda a publicação de status, mesmo dentro de iframe |
-| `origensPai` | origens exatas (`https://host[:porta]`) autorizadas a receber status e a consultar. Nunca `"*"`. **Não fixe aqui**: o entrypoint preenche com `KIOSK_CND_ORIGENS_PAI`. Lista vazia = incorporação desligada |
-| `canal`      | valor do campo `canal` das mensagens; o pai filtra por ele |
-
-A incorporação só é **efetiva** quando tudo vale ao mesmo tempo: `ativo`,
-`origensPai` não vazia, `modo=kiosk`, `incorporado` presente na URL (ou na
-sessão, durante o login por SSO — mesma regra do `modo`) e a página está dentro
-de um iframe. Fora disso o kiosk não registra listener, não envia nada e não
-executa as regras de status.
-
-### Estados
-
-Estado = como reconhecer, olhando o DOM/URL, em que ponto o Element está.
-Cada estado é verdadeiro quando **todas** as condições declaradas valem:
-
-| Campo                       | Significado                                                      |
-| --------------------------- | ---------------------------------------------------------------- |
-| `qualquerSeletor`           | pelo menos um desses seletores existe                            |
-| `qualquerChaveArmazenamento`| ou pelo menos uma dessas chaves existe no `localStorage`         |
-| `todosSeletores`            | todos precisam existir                                           |
-| `nenhumSeletor`             | nenhum pode existir                                              |
-| `hashContem` / `hashNaoContem` | trecho do hash da URL                                         |
-
-`qualquerSeletor` e `qualquerChaveArmazenamento` formam **uma única** evidência
-(basta um dos dois casar). É assim que `logado` funciona: alguma tela interna
-visível **ou** credencial guardada, e nenhuma tela de autenticação na frente.
-
-Estados declarados: `logado`, `telaLogin`, `telaBoasVindas`, `naSala`,
-`verificacaoPendente` e, para o status do iframe:
-
-| Estado             | Verdadeiro quando |
-| ------------------ | ----------------- |
-| `salaPronta`       | `.mx_RoomView` + `.mx_RoomView_messagePanel` e um compositor: `.mx_SendMessageComposer`/`.mx_BasicMessageComposer_input`, ou o aviso de sem permissão (`.mx_MessageComposer_noperm_error`) ou de sala substituída (`.mx_MessageComposer_roomReplaced_header`) — assim sala só de leitura não fica esperando para sempre. Sem `.mx_RoomPreviewBar` |
-| `salaIndisponivel` | `.mx_RoomView` com `.mx_RoomPreviewBar` sem botão primário e sem spinner (sala inexistente ou sem acesso) |
-
-Classes conferidas no bundle do Element v1.12.26.
-
-### Regras
-
-```jsonc
-{
-  "id": "entrarNaSala",                  // obrigatório e único
-  "descricao": "…",                      // documentação, ignorada pelo motor
-  "ativo": true,                          // false = desligada
-  "quando": {
-    "modos": ["kiosk"],                  // ou "*"
-    "requerParametros": ["sala"],        // só roda se a URL/sessão trouxe isso
-    "incorporado": true,                 // só com incorporação efetiva (iframe autorizado)
-    "estados": { "logado": true, "naSala": false },
-    "urlContem": "…", "urlNaoContem": "…",
-    "hashContem": "…", "hashNaoContem": "…", "hashIgual": "…",
-    "seletorExiste": ".x",               // string ou lista (todos)
-    "seletorAusente": ".y",              // string ou lista (nenhum)
-    "regrasConcluidas": ["outraRegra"]
-  },
-  "acoes": [ { "tipo": "navegarHash", "valor": "#/room/{{sala}}", "reemitirSeIgual": true } ],
-  "umaVez": false,                        // padrão true
-  "atrasoInicialMs": 400,                 // espera após a condição passar a valer
-  "tentativasMaximas": 20,
-  "esperaEntreTentativasMs": 1500,
-  "aoAtingirLimite": [ { "tipo": "publicarStatus", "fase": "falha" } ]
-}
-```
-
-`aoAtingirLimite` (opcional): ações executadas **uma única vez** quando a regra
-esgota `tentativasMaximas` com a condição ainda valendo (no mesmo momento do
-aviso "atingiu o limite" no console).
-
-Nos textos valem os marcadores `{{sala}}`, `{{sso}}`, `{{modo}}` e
-`{{incorporado}}`.
-
-Ações disponíveis:
-
-| `tipo`             | Campos                                                     | O que faz |
-| ------------------ | ---------------------------------------------------------- | --------- |
-| `clicar`           | `seletor`, `filtro`, `indice`, `exigirVisivel`             | clica no primeiro alvo |
-| `navegarHash`      | `valor`, `reemitirSeIgual`                                 | troca o hash; se já for igual e `reemitirSeIgual`, força o roteador do Element a reprocessar |
-| `marcarSessao`     | `dados`                                                    | anota dados na sessão (ex.: `loginIniciado`) |
-| `recarregarPagina` | —                                                          | `location.reload()` |
-| `log`              | `mensagem`                                                 | escreve no console |
-| `parar`            | —                                                          | encerra a automação |
-| `publicarStatus`   | `fase`, `detalhe`                                          | publica a fase para a página pai (iframe). Strings de `detalhe` passam pelos marcadores. Sempre "dá certo" (não interrompe a cadeia); sem incorporação efetiva só registra em `debug` |
-
-O `filtro` do `clicar` é o que escolhe o provedor de SSO:
-
-```json
-"filtro": { "atributo": "aria-label", "contem": "{{sso}}", "quandoNaoEncontrar": "unico" }
-```
-
-- compara sem acentos e sem diferenciar maiúsculas (`Casanova` casa com
-  `"Continuar com Casanova Digital"`);
-- `contem` (padrão) ou `igual`;
-- sem `atributo`, compara o texto do elemento;
-- `quandoNaoEncontrar`: `ignorar` (não clica), `unico` (só clica se existir uma
-  única opção) ou `primeiro` (clica no primeiro — evite com vários provedores,
-  pois loga no provedor errado).
-
-### Regras que já vêm configuradas
-
-| id                            | Para que serve |
-| ----------------------------- | -------------- |
-| `mobileGuideParaDesktop`      | sai da página "baixe o app" (`/mobile_guide`) |
-| `irParaTelaLogin`             | da tela de boas-vindas vai para `#/login`, onde ficam os botões de SSO |
-| `loginSsoAutomatico`          | clica no provedor de SSO pedido em `?sso=` |
-| `pularVerificacaoDispositivo` | fecha o pedido de verificação de dispositivo |
-| `confirmarPularVerificacao`   | confirma "verificar mais tarde" |
-| `entrarNaSala`                | abre `?salaConversa=` e insiste se o Element devolver para a home |
-| `aceitarConviteDaSala`        | aceita convite / entra na sala quando aparece a barra de prévia |
-| `encerrarFluxoDeLogin`        | apaga a marca `loginIniciado` depois do login concluído |
-| `fecharDialogosGenericos`     | exemplo desligado (`"ativo": false`) |
-| `statusLogin`                 | iframe: publica `login` (tela de login/boas-vindas) |
-| `statusLogado`                | iframe: publica `logado` |
-| `statusSalaPronta`            | iframe: publica `salaPronta` com `detalhe.sala` |
-| `statusSalaIndisponivel`      | iframe: publica `falha` (`detalhe.motivo = "salaIndisponivel"`) após 5 s de sala inexistente/sem acesso |
-
-As regras de status usam `"incorporado": true`, `requerParametros:
-["incorporado"]` e **`umaVez: true` obrigatório**: toda regra executada volta o
-polling para o intervalo inicial, e uma regra de status repetida deixaria o
-kiosk em polling rápido para sempre. Além delas, `loginSsoAutomatico` publica
-`redirecionandoSso` depois do clique e `entrarNaSala` publica `entrandoNaSala`
-depois de navegar; as duas publicam `falha` (com `detalhe.regra`) em
-`aoAtingirLimite`.
----
-
-## Build e execução
-
-```bash
-./compilarEIniciarServico.sh          # rebuild + restart em http://localhost:8099
-```
-
-O build valida os JSON com `jq` e falha se algum estiver quebrado; também
-confere que o `<head>` do Element recebeu o `kioskCND.js`.
-
-A imagem base é a oficial `vectorim/element-web` (roda como usuário `nginx`,
-serve `/app`). O `ENTRYPOINT` original é preservado: a customização entra como
-hook `/docker-entrypoint.d/19-kiosk-cnd.sh`, e a injeção do JS/CSS acontece no
-build — em execução `/app` é somente leitura.
-
-`kioskCND.js`, `kioskCND.css` e `navegacaoKiosk.json` são servidos com
-`Cache-Control: no-cache`, então basta recriar o container e dar F5 no terminal.
-
-O `navegacaoKiosk.json` servido é montado pelo entrypoint ao subir o container,
-em `/tmp/element-web-config/` (veja [Implantação por cliente](#implantação-por-cliente-saas)).
-Se algo der errado, o nginx cai no arquivo original da imagem.
-
-### Variáveis de ambiente (opcionais)
-
-Se existir um `.env` na raiz (veja `MODELO_ENV.sh` / `.env.example`), ele é
-passado ao container. Estas sobrescrevem o `config.json` servido:
-
-| Variável                     | Campo do config.json                                |
-| ---------------------------- | --------------------------------------------------- |
-| `KIOSK_CND_HOME_SERVER_URL`  | `default_server_config."m.homeserver".base_url`     |
-| `KIOSK_CND_HOME_SERVER_NAME` | `default_server_config."m.homeserver".server_name`  |
-| `KIOSK_CND_BRAND_NAME`       | `brand`                                             |
-| `KIOSK_CND_BRAND_IMG_URL`    | `branding.auth_header_logo_url`                     |
-| `KIOSK_CND_TEMA`             | `default_theme` (`light` \| `dark`)                  |
-
-E estas, o `navegacaoKiosk.json` servido e o nginx:
-
-| Variável                | Efeito |
-| ----------------------- | ------ |
-| `KIOSK_CND_ORIGENS_PAI` | origens dos sistemas que incorporam o kiosk em iframe, separadas por vírgula (`https://crm.empresa.com.br,https://outro.empresa.com.br`). Vira `incorporacao.origensPai` **e** o cabeçalho `Content-Security-Policy: frame-ancestors 'self' <origens>`. Aceita só `http(s)://host[:porta]`; o resto (caminho, `*`, lixo) é descartado com aviso no log. Vazia = nenhum cabeçalho e nenhuma publicação de status |
-| `KIOSK_CND_SSO_PADRAO`  | `padroes.sso` (provedor quando a URL não traz `?sso=`) |
-
----
-
-## Implantação por cliente (SaaS)
-
-A imagem é **a mesma para todos os clientes**; nada de cliente fica gravado
-nela. Cada cliente tem seu container, num subdomínio dele, e o que muda vem de
-fora:
-
-1. **DNS e proxy**: `chat.empresacliente.com.br` (pode haver mais de um host —
-   ex.: um para o cliente final e outro para o atendente — apontando para o
-   mesmo container; cada host tem login e armazenamento próprios no navegador).
-2. **`.env` do container**: homeserver, marca, tema, `KIOSK_CND_ORIGENS_PAI`
-   (o CRM do cliente, ex.: `https://crm.empresacliente.com.br`) e, se preciso,
-   `KIOSK_CND_SSO_PADRAO`.
-3. **Ajustes de navegação do cliente (opcional)**: um `navegacaoKiosk.json`
-   parcial montado em `/etc/kiosk-cnd/navegacaoKiosk.json`. Ele é mesclado
-   sobre o da imagem: objetos são combinados e listas (como `regras`)
-   substituídas inteiras — para mexer numa regra, mande a lista completa
-   (`kioskCND.exportarConfig()` ajuda a gerar). O `compilarEIniciarServico.sh`
-   monta `./configCliente/navegacaoKiosk.json` automaticamente se existir.
-
-   ```bash
-   docker run -d --env-file .env \
-     -v /srv/kiosk/empresacliente/navegacaoKiosk.json:/etc/kiosk-cnd/navegacaoKiosk.json:ro \
-     -p 8099:80 casanovadigital/elementkiosk
-   ```
-
-   Ordem de aplicação: imagem → arquivo do cliente → variáveis. O log do
-   container mostra cada passo (`docker logs <container> | grep kioskCND`).
-
-Mantenha o kiosk **no mesmo site** do CRM (`*.empresacliente.com.br`): assim o
-iframe não é "de terceiros" e cookies, SSO, armazenamento e o service worker do
-Element (que autentica os downloads de mídia) funcionam em todos os
-navegadores. Veja [Solução de problemas](#solução-de-problemas).
-
----
-
-## Incorporando o kiosk em um iframe
-
-Para quem vai exibir o kiosk dentro de outro sistema. Em 3 passos:
-
-1. **Peça a liberação da sua origem** a quem administra o kiosk: a origem
-   exata da página que terá o iframe (ex.: `https://crm.empresacliente.com.br`
-   — esquema, host e porta, sem caminho) entra em `KIOSK_CND_ORIGENS_PAI` e o
-   container é recriado. Sem isso o navegador **não exibe** o iframe e o kiosk
-   não envia status.
-2. **Monte a URL** do kiosk (abaixo).
-3. **Use a tag recomendada** (abaixo), com os atributos de permissão.
-
-> Mantenha o kiosk e o seu sistema **no mesmo domínio**
+> Mantenha o kiosk e o sistema pai **no mesmo domínio**
 > (`chat.empresacliente.com.br` e `crm.empresacliente.com.br`). Em domínios
-> diferentes o iframe vira "de terceiros": o Safari e o Firefox bloqueiam
-> cookies e armazenamento, e o login por SSO e os downloads de arquivo falham.
-
-### A URL
-
-```
-https://chat.empresacliente.com.br/?modo=kiosk&incorporado=crm&salaConversa=%23chamado110%3Aempresacliente.com.br
-```
-
-| Parâmetro      | Valor | Para quê |
-| -------------- | ----- | -------- |
-| `modo`         | `kiosk` (obrigatório no iframe) | login automático, entrada na sala e interface reduzida ao chat |
-| `incorporado`  | nome curto do seu sistema, ex.: `crm` (obrigatório para receber status) | liga a publicação de status e esconde o botão "Entrar sem o modo kiosk" |
-| `salaConversa` | sala do atendimento, **codificada** | sala aberta depois do login |
-| `sso`          | opcional | provedor de SSO, se não for o padrão do kiosk |
-
-Codifique a sala, senão o `#` é lido como início do fragmento e a sala se perde:
-
-- JavaScript: `encodeURIComponent("#chamado110:empresacliente.com.br")`
-- Java: `URLEncoder.encode("#chamado110:empresacliente.com.br", StandardCharsets.UTF_8)`
-
-Resultado: `%23chamado110%3Aempresacliente.com.br`.
+> diferentes o iframe vira "de terceiros": Safari e Firefox bloqueiam cookies
+> e armazenamento, e o login por SSO e os downloads de arquivo falham.
 
 ### A tag recomendada
 
 ```html
 <iframe id="kiosk"
-        src="https://chat.empresacliente.com.br/?modo=kiosk&incorporado=crm&salaConversa=%23chamado110%3Aempresacliente.com.br"
+        src="https://chat.empresacliente.com.br/?modo=kiosk&incorporado=crm&sso=Casanova&salaConversa=%23chamado110%3Aempresacliente.com.br"
         title="Atendimento"
         allow="microphone; camera; autoplay; clipboard-read; clipboard-write; fullscreen; display-capture"
         allowfullscreen="true"
@@ -434,20 +112,20 @@ Resultado: `%23chamado110%3Aempresacliente.com.br`.
 
 | Atributo | Por quê |
 | -------- | ------- |
-| `src` | a URL montada acima. Dentro de HTML, `&` pode ficar como `&amp;` |
+| `src` | o link de atendimento com `incorporado`. Dentro de HTML, `&` pode ficar como `&amp;` |
 | `title` | acessibilidade: leitores de tela anunciam o iframe por esse nome |
-| `allow` | o kiosk está em **outra origem** que o seu sistema, e o navegador bloqueia estes recursos dentro do iframe se a página pai não delegar: `microphone` (mensagem de voz e chamadas), `camera` (vídeo), `autoplay` (sons de notificação e áudio recebido), `clipboard-read`/`clipboard-write` (copiar e colar), `fullscreen` (vídeo e imagem em tela cheia), `display-capture` (compartilhar tela em chamada). Delegue só o que o seu atendimento usa |
-| `allowfullscreen` | o mesmo que `fullscreen` no `allow`, para navegadores mais antigos |
+| `allow` | o navegador bloqueia estes recursos no iframe se a página pai não delegar: `microphone` (mensagem de voz e chamadas), `camera` (vídeo), `autoplay` (sons de notificação e áudio recebido), `clipboard-read`/`clipboard-write` (copiar e colar), `fullscreen` (vídeo e imagem em tela cheia), `display-capture` (compartilhar tela). Delegue só o que o atendimento usa |
+| `allowfullscreen` | o mesmo que `fullscreen` no `allow`, para navegadores antigos |
 | `referrerpolicy` | envia só a origem (não o caminho com dados do seu sistema) ao abrir o kiosk |
 | `style` | o iframe **precisa de altura explícita** (o padrão é 150 px). `border: 0` tira a moldura |
 
 Não faça:
 
-- **Não feche com `/>`** (`<iframe ... />`). Em HTML isso não fecha a tag, e o
+- **Não feche com `/>`** (`<iframe ... />`). Em HTML isso não fecha a tag e o
   resto da página pode ser engolido. Use sempre `></iframe>`.
-- **Não use `sandbox`.** Ele desliga o service worker do Element (os
-  downloads de arquivos e áudios passam a dar 404) e o armazenamento (o login
-  não persiste). Se for obrigatório, inclua no mínimo
+- **Não use `sandbox`.** Ele desliga o service worker do Element (downloads
+  de arquivos e áudios dão 404) e o armazenamento (o login não persiste). Se
+  for obrigatório, inclua no mínimo
   `allow-same-origin allow-scripts allow-forms allow-popups allow-downloads`.
 
 ### Em JSF/Facelets
@@ -462,13 +140,33 @@ Não faça:
         style="width: #{paginaAtual.sessao.telaUsuario.umMobile ? '100%' : '90%'}; height: #{cc.attrs.altura}px; border: 0; background-color: #ffffff;"></iframe>
 ```
 
-`urlSala` deve devolver a URL completa, com `modo=kiosk`, `incorporado=crm` e a
-sala codificada com `URLEncoder`. Se `cc.attrs.altura` já vier com unidade
-(`600px`, `80vh`), tire o `px` do estilo.
+O bean monta a URL completa (Java 10+):
+
+```java
+public String getUrlSala() {
+    String sala = "#chamado" + idChamado + ":empresacliente.com.br";
+    return "https://chat.empresacliente.com.br/?modo=kiosk&incorporado=crm&sso=Casanova&salaConversa="
+            + URLEncoder.encode(sala, StandardCharsets.UTF_8);
+}
+```
+
+O Facelets escapa o `&` da URL vinda do bean; não monte a URL concatenando no
+XHTML. Se `cc.attrs.altura` já vier com unidade (`600px`, `80vh`), tire o `px`
+do estilo.
+
+### Trocando de sala
+
+Troque o `src` do iframe pela URL da nova sala. A página do kiosk recarrega, o
+login continua valendo e a sala nova abre. Se você acompanha o status, espere
+um `salaPronta` com `detalhe.sala` igual à sala pedida (não reaproveite o
+status da sala anterior).
+
+O usuário pode sair da sala clicando dentro do Element; o kiosk não avisa
+isso. Se o sistema precisa garantir a sala, reatribua o `src`.
 
 ### Conferindo
 
-Abra a página do seu sistema, o DevTools e, no seletor de contexto do console
+Abra a página do seu sistema e o DevTools; no seletor de contexto do console
 (o menu "top"), escolha o frame do kiosk:
 
 ```js
@@ -476,46 +174,40 @@ kioskCND.diagnostico().incorporacao   // "efetiva" precisa ser true
 navigator.serviceWorker.controller    // não pode ser null (downloads de mídia)
 ```
 
-Com o iframe funcionando, o próximo passo é acompanhar em que etapa o kiosk
-está — seção seguinte.
-
 ---
 
-## Consumindo o status do kiosk em um iframe
+## 3. Acompanhando o status do kiosk no iframe
 
-Para quem integra o kiosk em outro sistema (ex.: um CRM). Aqui está **só** como
-receber e consultar o status; loading, frases, estilo e tempos de espera são
-decisão de quem consome.
+O kiosk, dentro de um iframe autorizado, **avisa a página pai** a cada etapa
+(via `postMessage`) e **responde** quando ela pergunta o status. Ele não tem
+tela de carregamento: loading, mensagens e tempos de espera são decididos pelo
+sistema pai.
 
-### Visão geral
-
-O kiosk, dentro de um iframe autorizado, **publica** cada mudança de etapa para
-a página pai via `postMessage` e **responde** a consultas de status. Ele não
-tem nenhuma interface de loading.
-
-### Pré-requisitos
-
-O iframe configurado como em
-[Incorporando o kiosk em um iframe](#incorporando-o-kiosk-em-um-iframe): sua
-origem em `KIOSK_CND_ORIGENS_PAI` e a URL com `modo=kiosk` e `incorporado=…`.
-Sem esses três itens o kiosk não envia nenhuma mensagem.
+Requisitos: origem do pai em `KIOSK_CND_ORIGENS_PAI` e link com `modo=kiosk`
+e `incorporado=…`. Sem os três, nenhuma mensagem é enviada.
 
 ### Fases
 
 | `fase`              | Significado | Terminal |
 | ------------------- | ----------- | -------- |
-| `iniciando`         | o kiosk carregou a configuração (a cada carregamento da página, inclusive na volta do SSO) | não |
+| `iniciando`         | o kiosk carregou (a cada carregamento da página, inclusive na volta do SSO) | não |
 | `login`             | tela de login ou de boas-vindas visível | não |
 | `redirecionandoSso` | clicou no provedor de SSO; a página vai sair para o provedor | não |
 | `logado`            | sessão ativa | não |
 | `entrandoNaSala`    | navegou para a sala pedida | não |
 | `salaPronta`        | sala aberta e pronta para conversar (inclui sala só de leitura) | **sim** |
-| `falha`             | uma etapa essencial desistiu: `detalhe.regra` diz qual (`loginSsoAutomatico`, `entrarNaSala`) | **sim** |
+| `falha`             | uma etapa desistiu: `detalhe.regra` (`loginSsoAutomatico`, `entrarNaSala`) ou `detalhe.motivo` (`salaIndisponivel`: sala inexistente ou sem acesso) | **sim** |
 
-Sequências típicas: deslogado → `iniciando`, `login`, `redirecionandoSso`; na
-volta do SSO → `iniciando`, `logado`, `entrandoNaSala`, `salaPronta`. Já logado
-→ `iniciando`, `logado`, `entrandoNaSala`, `salaPronta`. `entrandoNaSala` pode
-não aparecer se a página já carregar dentro da sala (ex.: F5 no iframe).
+Sequências típicas:
+
+```
+deslogado:          iniciando → login → redirecionandoSso
+volta do SSO:       iniciando → logado → entrandoNaSala → salaPronta
+já logado:          iniciando → logado → entrandoNaSala → salaPronta
+```
+
+`entrandoNaSala` pode não aparecer se a página já carregar dentro da sala
+(ex.: F5 no iframe).
 
 ### Mensagens
 
@@ -533,33 +225,32 @@ Kiosk → pai:
 }
 ```
 
-Pai → kiosk:
+Pai → kiosk (pergunta o status atual):
 
 ```js
 { canal: "kioskCND", tipo: "consultarStatus" }
 ```
 
-- `versaoProtocolo`: muda só se o formato mudar de forma incompatível.
-  Versão desconhecida = trate como incompatível e ignore.
+- `versaoProtocolo`: só muda se o formato mudar de forma incompatível. Versão
+  desconhecida = ignore a mensagem.
 - `terminal`: `true` em `salaPronta` e `falha`; o pai pode encerrar a espera.
-- `detalhe`: informativo e extensível. Sempre traz `incorporado`; conforme a
-  fase, `sala`, `regra`, `motivo`, `sso`.
+- `detalhe`: sempre traz `incorporado`; conforme a fase, `sala`, `regra`,
+  `motivo`, `sso`. Pode ganhar campos novos.
 - `em`: identifica a publicação. A resposta a uma consulta repete o último
   status com o mesmo `em` — use `fase + em` para não processar duas vezes.
 
-### Como consumir
+### Regras para consumir
 
-- Escute `message` e aceite só se `event.origin` for a origem do kiosk,
+- Aceite a mensagem só se `event.origin` for a origem do kiosk,
   `event.source === iframe.contentWindow` e `data.canal === "kioskCND"`.
-- **Consulte no `load` do iframe e repita até ter resposta** (ex.: a cada
-  500 ms). O kiosk só responde depois de carregar a própria configuração, e a
-  página do iframe recarrega durante o SSO — cada carregamento dispara `load`
-  de novo. A consulta também cobre o caso de o listener do pai ser registrado
-  depois da primeira publicação.
-- `salaPronta` é publicada **uma vez por carregamento de página**. Fases que
-  cheguem depois de uma fase terminal (ex.: o usuário recarregou o iframe) são
-  informativas.
-- O kiosk não publica a mesma fase duas vezes seguidas.
+  Sem isso, outra página poderia forjar um `salaPronta`.
+- **No `load` do iframe, consulte a cada 500 ms até ter resposta.** O kiosk só
+  responde depois de carregar, e a página do iframe recarrega durante o SSO
+  (cada carregamento dispara `load` de novo).
+- `salaPronta` é publicada uma vez por carregamento de página; a mesma fase
+  nunca é publicada duas vezes seguidas.
+- Fases que cheguem depois de uma terminal (ex.: o usuário recarregou o
+  iframe) são informativas.
 
 ### Exemplo mínimo
 
@@ -602,63 +293,115 @@ Pai → kiosk:
 </script>
 ```
 
-`exemplos/pai-teste.html` é a versão completa para teste: lista cada status na
-tela e no console (sirva por HTTP e passe `?kiosk=<URL codificada>`;
-`&atrasoOuvinteMs=5000` simula listener atrasado).
+`aoMudarStatus(d)` é sua: por exemplo, mostrar um loading até `d.terminal` e,
+em `d.fase === "falha"`, uma mensagem de erro.
 
-### Segurança
-
-- **Validar `origin` e `source`**: qualquer janela pode mandar `postMessage`
-  para o pai. Sem a validação, outra página (ou outro iframe) poderia forjar
-  um `salaPronta`.
-- **O kiosk nunca usa `"*"`**: envia para cada origem de `origensPai` (o
-  navegador descarta em silêncio onde não bate) e responde consultas só para a
-  origem de quem perguntou, se ela estiver na lista e for o próprio pai. Assim
-  um site qualquer que incorpore o kiosk não recebe sala nem etapa.
-
-### Solução de problemas
-
-- **Iframe em branco / "recusou a conexão"**: cabeçalho `frame-ancestors` ou
-  `X-Frame-Options`. Confira `KIOSK_CND_ORIGENS_PAI` (log do container: "iframe
-  liberado para: …"). Se houver um **proxy na frente** enviando o próprio
-  `frame-ancestors`, o navegador aplica os dois: o do proxy também precisa
-  incluir o CRM, ou não ser enviado.
-- **SSO falha só dentro do iframe**: cookies de terceiros bloqueados
-  (principalmente Safari). Mantenha kiosk, homeserver, provedor de SSO e pai
-  **no mesmo site** (`*.empresacliente.com.br`). Se o Synapse mostrar a página
-  "Continuar para sua conta" em branco, inclua a URL do kiosk em
-  `sso.client_whitelist` do Synapse (essa página não pode ser exibida em iframe).
-- **Arquivos/áudios não abrem só no iframe** (404 em
-  `/_matrix/media/v3/download`): o service worker do Element, que autentica a
-  mídia, não está controlando a página. No console do iframe,
-  `navigator.serviceWorker.controller` não pode ser `null`. Causas: `sandbox`
-  no iframe, kiosk em outro site, ou recarregamento forçado (Shift+F5).
-- **Microfone, câmera ou copiar/colar não funcionam só no iframe**: falta o
-  atributo `allow` na tag (veja [A tag recomendada](#a-tag-recomendada)).
-- **Iframe aparece achatado (150 px de altura)**: falta `height` no estilo.
-- **Nenhuma mensagem chega**: confira na URL do iframe `modo=kiosk` e
-  `incorporado=…`; a origem exata do pai (esquema, host e porta) em
-  `KIOSK_CND_ORIGENS_PAI`; e, no console **do iframe**,
-  `kioskCND.diagnostico().incorporacao` — `efetiva` precisa ser `true`.
+Para ver o protocolo funcionando, `exemplos/pai-teste.html` é uma página pai
+de teste que lista cada status recebido. Sirva a pasta por HTTP
+(`cd exemplos && python3 -m http.server 8000`) e abra
+`http://localhost:8000/pai-teste.html?kiosk=<link do kiosk codificado>`; a
+origem `http://localhost:8000` precisa estar em `KIOSK_CND_ORIGENS_PAI`.
 
 ---
 
-## Notas de implementação
+## 4. Instalação e configuração (administrador)
 
-- **Hash da sala:** o Element lê o trecho depois de `#/room/` **cru**, sem
-  decodificar. `#/room/%23sala%3Aservidor` não funciona; tem que ser
-  `#/room/#sala:servidor`. Era a causa do kiosk logar e ficar parado na home.
-- **Voltar do SSO:** o Element monta a URL de retorno a partir da URL atual, e
-  os parâmetros do kiosk sobrevivem ao redirecionamento. Como alguns provedores
-  descartam a query string, a intenção também fica no `localStorage` por 5
-  minutos (`sessao.validadeMs`). Para o padrão continuar sendo o Element normal,
-  o *modo* só é retomado da sessão enquanto há login em andamento — marca
-  `loginIniciado`, posta pela regra de SSO e apagada por `encerrarFluxoDeLogin`.
-- **`screenAfterLogin`:** o Element só considera o fragmento presente no
-  carregamento da página, por isso a sala é aberta pelo motor (com repetição)
-  em vez de confiar no roteador dele.
-- **Seletores conferidos** na versão da imagem base. Ao subir a versão do
-  Element, vale rodar `kioskCND.diagnostico()` e checar se algum estado ficou
-  falso — costuma ser renomeação de classe.
+### Subindo
+
+Requisitos: Docker e um homeserver Matrix com login por SSO.
+
+```bash
+cp .env.example .env              # ajuste homeserver, marca e origens do iframe
+./compilarEIniciarServico.sh      # build + container em http://localhost:8099
+```
+
+Depois de qualquer mudança de configuração, recrie o container e dê F5 no
+navegador (os arquivos do kiosk não ficam em cache).
+
+### Um container por cliente
+
+A imagem é **a mesma para todos os clientes**; nada de cliente fica gravado
+nela. Cada cliente tem seu container, no subdomínio dele:
+
+1. **DNS e proxy**: `chat.empresacliente.com.br` apontando para o container.
+   Pode haver mais de um host (ex.: cliente final e atendente) para o mesmo
+   container; cada host tem login próprio no navegador.
+2. **`.env` do container**: homeserver, marca, tema, origens do iframe e, se
+   preciso, o provedor de SSO padrão (tabela abaixo).
+3. **Ajustes do cliente (opcional)**: um `navegacaoKiosk.json` parcial montado
+   em `/etc/kiosk-cnd/navegacaoKiosk.json`, mesclado sobre o da imagem
+   (objetos são combinados; listas, como `regras`, substituídas inteiras).
+
+```bash
+docker run -d --env-file .env \
+  -v /srv/kiosk/empresacliente/navegacaoKiosk.json:/etc/kiosk-cnd/navegacaoKiosk.json:ro \
+  -p 8099:80 casanovadigital/elementkiosk
+```
+
+O `compilarEIniciarServico.sh` usa `./.env` e monta
+`./configCliente/navegacaoKiosk.json` automaticamente, se existirem. O log do
+container mostra o que foi aplicado: `docker logs <container> | grep kioskCND`.
+
+### Variáveis de ambiente
+
+Todas opcionais. Modelo comentado em `.env.example`. O `docker --env-file` não
+interpreta aspas: escreva os valores crus.
+
+| Variável | Efeito |
+| -------- | ------ |
+| `KIOSK_CND_HOME_SERVER_URL`  | URL do homeserver Matrix |
+| `KIOSK_CND_HOME_SERVER_NAME` | domínio Matrix (`server_name`), não a URL |
+| `KIOSK_CND_BRAND_NAME`       | nome exibido do serviço |
+| `KIOSK_CND_BRAND_IMG_URL`    | logo da tela de login |
+| `KIOSK_CND_TEMA`             | `light` ou `dark` |
+| `KIOSK_CND_ORIGENS_PAI`      | origens dos sistemas que podem exibir o kiosk em iframe, separadas por vírgula (`https://crm.empresa.com.br,https://outro.empresa.com.br`). Libera o iframe no navegador **e** o envio de status. Só `http(s)://host[:porta]`, sem caminho e sem `*` (o resto é descartado com aviso no log). Vazia = nenhum iframe externo |
+| `KIOSK_CND_SSO_PADRAO`       | provedor de SSO quando o link não traz `sso=` |
+
+### Ajustes comuns no JSON do cliente
+
+| Quero… | No `navegacaoKiosk.json` do cliente |
+| ------ | ----------------------------------- |
+| mostrar o botão "Entrar sem o modo kiosk" (vem desligado) | `{ "interface": { "botaoAlternarModo": { "ativo": true } } }` |
+| manter a automação mas com o visual completo do Element | `{ "interface": { "aplicarCss": false } }` |
+| mais detalhes no console para investigar | `{ "log": { "nivel": "debug" } }` |
+
+Mudanças nas regras de navegação são trabalho de desenvolvimento — veja o
+[`CLAUDE.md`](CLAUDE.md).
+
+---
+
+## 5. Console do navegador (suporte)
+
+No terminal de atendimento, abra o DevTools (F12) → Console. Dentro de um
+iframe, escolha antes o frame do kiosk no menu "top".
+
+```js
+kioskCND.diagnostico()            // modo, sala, estados da tela, situação de cada regra e do iframe
+kioskCND.alternarModo("normal")   // recarrega no modo indicado ("kiosk" ou "normal")
+kioskCND.reiniciar()              // roda a automação de novo do zero
+kioskCND.limparSessao()           // esquece modo/sala/sso guardados do último link
+kioskCND.status()                 // último status enviado à página pai (iframe)
+kioskCND.ajuda()                  // lista todos os comandos
+```
+
+O que olhar no `diagnostico()`: `intencao.modo` precisa ser `kiosk`; `intencao.sala` precisa ser
+a sala do link; em iframe, `incorporacao.efetiva` precisa ser `true`.
+
+---
+
+## 6. Solução de problemas
+
+| Sintoma | Causa provável | O que fazer |
+| ------- | -------------- | ----------- |
+| Menu à esquerda e lista de salas aparecendo | link sem `modo=kiosk` (ex.: `modokiosk=true`) | corrija o link; `kioskCND.diagnostico().intencao.modo` deve ser `kiosk` |
+| Fica na tela de login sem clicar no SSO | `sso=` não casa com o nome de nenhum provedor (ex.: `sso=1` com vários provedores) | use o nome do provedor ou retire `sso=` |
+| Loga mas fica na tela inicial | `salaConversa` ausente ou não codificada | codifique a sala (`%23…%3A…`) |
+| `falha` com `motivo: salaIndisponivel` | sala não existe ou o usuário não tem acesso | confira o endereço da sala e o convite |
+| Iframe em branco / "recusou a conexão" | origem do pai fora de `KIOSK_CND_ORIGENS_PAI` | confira o log ("iframe liberado para: …"). Se um **proxy na frente** envia o próprio `frame-ancestors`, ele também precisa incluir o pai, ou não ser enviado |
+| SSO falha só dentro do iframe | cookies de terceiros bloqueados (principalmente Safari) | kiosk, homeserver, provedor de SSO e pai **no mesmo site** (`*.empresacliente.com.br`). Se o Synapse mostrar "Continuar para sua conta" em branco, inclua a URL do kiosk em `sso.client_whitelist` do Synapse |
+| Arquivos/áudios não abrem só no iframe (404 em `/_matrix/media/v3/download`) | service worker do Element sem controlar a página | no console do iframe, `navigator.serviceWorker.controller` não pode ser `null`. Causas: `sandbox`, kiosk em outro site, Shift+F5 |
+| Microfone, câmera ou copiar/colar não funcionam só no iframe | falta o atributo `allow` | use a [tag recomendada](#a-tag-recomendada) |
+| Iframe achatado (150 px) | falta `height` no estilo | defina a altura |
+| Nenhuma mensagem de status chega | falta `modo=kiosk` ou `incorporado=` no link, ou origem do pai não liberada | no console do iframe, `kioskCND.diagnostico().incorporacao.efetiva` deve ser `true` |
 
 Testado em navegadores baseados em Chromium.

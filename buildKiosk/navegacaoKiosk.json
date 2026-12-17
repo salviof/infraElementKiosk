@@ -49,7 +49,7 @@
     },
     "aplicarCss": true,
     "botaoAlternarModo": {
-      "ativo": true,
+      "ativo": false,
       "classe": "kioskCND_botaoModo",
       "porModo": {
         "kiosk": {
