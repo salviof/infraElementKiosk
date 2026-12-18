@@ -225,6 +225,12 @@ marca `<html data-kiosk-cnd-config="temporaria">`.
   por isso a sala é aberta pelo motor, com repetição.
 - O botão de enviar (`.mx_MessageComposer_sendMessage`) só é renderizado pelo
   React com texto ou gravação; com o campo vazio ele não existe no DOM.
+- Em iOS/Android o Element (`src/vector/index.ts`) redireciona para
+  `mobile_guide/` toda URL sem fragmento, salvo
+  `sessionStorage.skip_mobile_redirect === "true"`. O link "desktop site" do
+  guia volta para `../` **sem a query string**. Por isso o `kioskCND.js`
+  (`evitarGuiaMobile`, no passo síncrono, antes do bundle) grava essa marca
+  em modo kiosk.
 - Mídia autenticada depende do service worker do Element (`sw.js` reescreve
   `/_matrix/media/v3/download` para `/_matrix/client/v1/media` com o token).
   404 em download = página sem `navigator.serviceWorker.controller`.

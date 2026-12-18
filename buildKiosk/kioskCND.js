@@ -1257,16 +1257,36 @@ window.kioskCND = (function () {
         }
     }
 
+    /**
+     * Em iOS/Android o Element redireciona para /mobile_guide/ toda URL sem
+     * fragmento (o link do kiosk usa query string), a menos que exista
+     * sessionStorage.skip_mobile_redirect = "true". O guia volta para "../"
+     * sem a query string, perdendo modo e sala. Este script roda no <head>,
+     * antes do bundle do Element, entao gravar a marca aqui evita o desvio.
+     */
+    function evitarGuiaMobile() {
+        if (intencao.modo !== "kiosk") return;
+        try {
+            if (window.sessionStorage.getItem("skip_mobile_redirect") === "true") return;
+            window.sessionStorage.setItem("skip_mobile_redirect", "true");
+            depurar("redirecionamento para /mobile_guide desativado (modo kiosk)");
+        } catch (e) {
+            aviso("nao foi possivel desativar o redirecionamento para /mobile_guide:", e);
+        }
+    }
+
     function iniciar() {
         // Passo sincrono: define o modo e a classe no <html> antes da primeira
         // pintura, para o kiosk nao piscar a interface completa do Element.
         intencao = resolverIntencao();
         aplicarClassesDeModo();
+        evitarGuiaMobile();
 
         carregarConfig().then(function () {
             // A configuracao real pode renomear parametros e mudar padroes.
             intencao = resolverIntencao();
             aplicarClassesDeModo();
+            evitarGuiaMobile();
             aplicarClasseIncorporado();
             registrarOuvinteConsulta();
             marcarOrigemConfig();
