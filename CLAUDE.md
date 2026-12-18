@@ -187,9 +187,19 @@ marca `<html data-kiosk-cnd-config="temporaria">`.
   Content-Security-Policy "frame-ancestors 'self' …"` em
   `/tmp/kiosk-cnd/cabecalhos.conf` (incluído também na `location =
   /index.html`, porque `add_header` de location anula os do server).
+  Com a variável vazia **nenhum** cabeçalho é enviado (nem o Element nem o
+  nginx da base mandam `X-Frame-Options`/`frame-ancestors`): qualquer site
+  consegue exibir o kiosk em iframe, só não há incorporação efetiva (status).
+  Preenchida, só as origens listadas exibem; quem já usava iframe sem estar na
+  lista fica em branco.
   `KIOSK_CND_SSO_PADRAO` → `padroes.sso`.
 
 ## Regras de trabalho
+
+- **Git:** trabalha-se direto na `main`, que é a branch de produção (o build
+  de produção sai dela). Não criar branch nem worktree sem perguntar; ao
+  commitar, dizer em qual branch vai. Commit e push só quando o usuário pedir.
+  A `origin/desenvolvimento` é antiga e já está mesclada na `main`.
 
 - **Mudanças aditivas.** Não alterar ids, condições, limites, atrasos ou ações
   de regras/estados existentes sem pedido explícito. Não refatorar, renomear
@@ -230,7 +240,15 @@ marca `<html data-kiosk-cnd-config="temporaria">`.
   `sessionStorage.skip_mobile_redirect === "true"`. O link "desktop site" do
   guia volta para `../` **sem a query string**. Por isso o `kioskCND.js`
   (`evitarGuiaMobile`, no passo síncrono, antes do bundle) grava essa marca
-  em modo kiosk.
+  em modo kiosk. Rede de segurança: `resgatarDoGuiaMobile` (primeira coisa
+  em `iniciar`, antes de `resolverIntencao`, que regravaria a sessão como
+  `normal`) detecta `/mobile_guide` sem `modo` na URL com intenção `kiosk`
+  ainda válida na sessão, grava a marca e faz `location.replace` para a raiz
+  com `modo`/`sala`/`sso`/`incorporado` da sessão. Se o `sessionStorage` não
+  aceitar a marca, não redireciona (evita laço).
+- Na volta do SSO o Element usa `getSSOCallbackUrl` = `window.location.href`
+  com o hash trocado: a query string do link (`modo=kiosk`, sala…) volta
+  junto com `loginToken`, sem fragmento.
 - Mídia autenticada depende do service worker do Element (`sw.js` reescreve
   `/_matrix/media/v3/download` para `/_matrix/client/v1/media` com o token).
   404 em download = página sem `navigator.serviceWorker.controller`.
@@ -255,5 +273,10 @@ docker build -t kioskcnd-teste:local ./buildKiosk
   `KIOSK_CND_ORIGENS_PAI` (`&atrasoOuvinteMs=5000` simula listener atrasado).
   `google-chrome --dump-dom` não espera o Element; use CDP
   (`node --experimental-websocket`, Node 20).
+- Celular: no CDP, `Emulation.setUserAgentOverride` com UA Android antes do
+  `Page.navigate`. Sem SSO o kiosk sai para o provedor (`crm…`) em poucos
+  segundos: `Runtime.evaluate` depois disso roda na origem do provedor (não
+  dá para limpar o `localStorage` do kiosk assim). Para testar sem
+  intenção salva, use um `--user-data-dir` novo.
 - Sem credenciais de SSO aqui: fluxos depois do login (logado, sala pronta,
   compositor) só o usuário consegue testar.

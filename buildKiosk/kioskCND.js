@@ -1275,7 +1275,43 @@ window.kioskCND = (function () {
         }
     }
 
+    /**
+     * Rede de seguranca para quando o celular cai em /mobile_guide mesmo assim
+     * (imagem antiga em cache, aba restaurada, navegador que descarta o
+     * sessionStorage). O guia nao tem query string, entao o modo kiosk se
+     * perderia. Se a intencao guardada (validade da sessao) e kiosk, volta
+     * para a raiz com os parametros originais e com a marca que pula o guia.
+     * Precisa rodar antes de resolverIntencao, que regravaria a sessao como
+     * modo normal. Retorna true quando redirecionou.
+     */
+    function resgatarDoGuiaMobile() {
+        if (window.location.pathname.indexOf("/mobile_guide") === -1) return false;
+        const daUrl = lerParametrosUrl();
+        if (daUrl.modo) return false;
+        const salva = lerSessao();
+        if (!salva || normalizar(salva.modo) !== "kiosk") return false;
+        try {
+            window.sessionStorage.setItem("skip_mobile_redirect", "true");
+            // Sem a marca o Element mandaria de volta ao guia: evita laco.
+            if (window.sessionStorage.getItem("skip_mobile_redirect") !== "true") return false;
+        } catch (e) {
+            aviso("nao foi possivel sair do /mobile_guide:", e);
+            return false;
+        }
+        const busca = new URLSearchParams();
+        busca.set(nomeParametro("modo"), "kiosk");
+        if (salva.sala) busca.set(nomeParametro("sala"), salva.sala);
+        if (salva.sso) busca.set(nomeParametro("sso"), salva.sso);
+        if (salva.incorporado) busca.set(nomeParametro("incorporado"), salva.incorporado);
+        const raiz = window.location.pathname.replace(/mobile_guide.*$/, "");
+        log("saindo do /mobile_guide de volta ao modo kiosk");
+        window.location.replace(raiz + "?" + busca.toString());
+        return true;
+    }
+
     function iniciar() {
+        if (resgatarDoGuiaMobile()) return;
+
         // Passo sincrono: define o modo e a classe no <html> antes da primeira
         // pintura, para o kiosk nao piscar a interface completa do Element.
         intencao = resolverIntencao();

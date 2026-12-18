@@ -402,7 +402,8 @@ a sala do link; em iframe, `incorporacao.efetiva` precisa ser `true`.
 | Arquivos/áudios não abrem só no iframe (404 em `/_matrix/media/v3/download`) | service worker do Element sem controlar a página | no console do iframe, `navigator.serviceWorker.controller` não pode ser `null`. Causas: `sandbox`, kiosk em outro site, Shift+F5 |
 | Microfone, câmera ou copiar/colar não funcionam só no iframe | falta o atributo `allow` | use a [tag recomendada](#a-tag-recomendada) |
 | Iframe achatado (150 px) | falta `height` no estilo | defina a altura |
-| No celular aparece "The desktop site does not work on mobile, please download the app" | link sem `modo=kiosk` (o Element normal manda celulares para a página de baixar o app) | use o link com `modo=kiosk`; no modo kiosk essa página é pulada e a sala abre no navegador do celular |
+| No celular aparece "The desktop site does not work on mobile, please download the app" | link sem `modo=kiosk` (o Element normal manda celulares para a página de baixar o app) | use o link com `modo=kiosk`; no modo kiosk essa página é pulada e a sala abre no navegador do celular. Se ela aparecer até 5 minutos depois de abrir um link `modo=kiosk`, o kiosk volta sozinho para esse link. Se continuar aparecendo, confira se o servidor está com a imagem atualizada (veja abaixo) e abra o link de novo, em vez de reabrir a aba ou o endereço sugerido pelo navegador |
+| Conferir se o servidor está com a correção do celular | — | abra `https://<subdomínio>/kioskCND.js` e procure `resgatarDoGuiaMobile`; se não achar, a imagem publicada é anterior à correção |
 | Nenhuma mensagem de status chega | falta `modo=kiosk` ou `incorporado=` no link, ou origem do pai não liberada | no console do iframe, `kioskCND.diagnostico().incorporacao.efetiva` deve ser `true` |
 
 Testado em navegadores baseados em Chromium.
